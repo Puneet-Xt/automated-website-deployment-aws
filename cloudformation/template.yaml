@@ -1,0 +1,100 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Description: Automated Website Deployment on AWS
+
+Resources:
+
+  WebsiteSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security Group for Website Deployment
+
+      SecurityGroupIngress:
+
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+
+        - IpProtocol: tcp
+          FromPort: 30080
+          ToPort: 30080
+          CidrIp: 0.0.0.0/0
+
+  WebsiteSNSTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: website-deployment-topic
+
+  EC2Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - ec2.amazonaws.com
+            Action:
+              - sts:AssumeRole
+
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSNSFullAccess
+
+  EC2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref EC2Role
+
+  WebsiteInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+
+      InstanceType: t3.micro
+
+      KeyName: website-deployment-key
+
+      IamInstanceProfile: !Ref EC2InstanceProfile
+
+      SecurityGroupIds:
+        - !Ref WebsiteSecurityGroup
+
+      ImageId: !Sub "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}"
+
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+
+          dnf update -y
+
+          dnf install docker -y
+
+          systemctl enable docker
+          systemctl start docker
+
+          curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+
+          install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+
+          curl -sfL https://get.k3s.io | sh -
+
+Outputs:
+
+  InstanceId:
+    Description: EC2 Instance ID
+    Value: !Ref WebsiteInstance
+
+  PublicIP:
+    Description: EC2 Public IP
+    Value: !GetAtt WebsiteInstance.PublicIp
+
+  SNSTopicArn:
+    Description: SNS Topic ARN
+    Value: !Ref WebsiteSNSTopic
